@@ -1,0 +1,14 @@
+#!/bin/sh
+# mcremote: run the PowerPoint remote from anywhere.
+# Resolves the repository through symlinks and runs the package with the
+# repository's virtual environment.
+self="$0"
+while [ -L "$self" ]; do
+  link="$(readlink "$self")"
+  case "$link" in
+    /*) self="$link" ;;
+    *) self="$(dirname "$self")/$link" ;;
+  esac
+done
+root="$(cd "$(dirname "$self")/.." && pwd)"
+cd "$root" && exec "$root/.venv/bin/python" -m mcremote "$@"
