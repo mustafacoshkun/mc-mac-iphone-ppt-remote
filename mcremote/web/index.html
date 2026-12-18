@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<!--
+Phone UI for mc-mac-iphone-ppt-remote. One page, portrait layout, two views:
+the list of open presentations (start from first or selected slide) and the
+remote (previous / next, slide number, timer, speaker notes). Talks to the
+Mac over a WebSocket on the same address, using the session token from the
+QR code and a device key the Mac gives the first phone that connects.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="dark">
+<title>PPT Remote</title>
+<style>
+  :root {
+    --bg: #0e0f12;
+    --panel: #181a20;
+    --line: #2a2d36;
+    --text: #eceef3;
+    --muted: #8a90a0;
+    --accent: #3d7cff;
+    --accent-2: #2a5bd0;
+    --warn: #ffb020;
+    --bad: #ff5a5f;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 16px/1.4 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; }
+  body { display: flex; flex-direction: column; touch-action: manipulation;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  header { display: flex; align-items: center; justify-content: space-between; padding: 10px 16px;
+    border-bottom: 1px solid var(--line); font-size: 14px; color: var(--muted); }
+  #conn { display: flex; align-items: center; gap: 6px; }
+  #dot { width: 8px; height: 8px; border-radius: 50%; background: var(--bad); }
+  #dot.ok { background: #35c46a; }
+  #dot.wait { background: var(--warn); }
+  main { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+  .hidden { display: none !important; }
+
+  #list { padding: 12px 16px; overflow-y: auto; }
+  #list h2 { font-size: 15px; font-weight: 600; color: var(--muted); margin: 6px 0 12px; }
+  .pres { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px; margin-bottom: 12px; }
+  .pres .name { font-weight: 600; word-break: break-word; }
+  .pres .meta { color: var(--muted); font-size: 14px; margin: 2px 0 12px; }
+  .pres .row { display: flex; gap: 10px; }
+  .pres button { flex: 1; }
+  .empty { color: var(--muted); text-align: center; margin-top: 40px; }
+
+  button { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line);
+    border-radius: 12px; padding: 12px; }
+  button.primary { background: var(--accent); border-color: var(--accent); font-weight: 600; }
+  button:active { filter: brightness(1.25); }
+  button:disabled { opacity: .4; }
+
+  #remote { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+  #bar { display: flex; align-items: baseline; justify-content: space-between; padding: 12px 16px 6px; }
+  #slide { font-size: 28px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  #slide small { font-size: 16px; color: var(--muted); font-weight: 500; }
+  #timer { font-size: 28px; font-weight: 600; font-variant-numeric: tabular-nums; background: none; border: none; padding: 0; }
+  #title { padding: 0 16px 8px; color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #notes { flex: 1; min-height: 0; overflow-y: auto; margin: 0 12px; padding: 14px; background: var(--panel);
+    border: 1px solid var(--line); border-radius: 14px; font-size: 20px; line-height: 1.45; white-space: pre-wrap; }
+  #notes.none { color: var(--muted); font-size: 16px; }
+  #next-notes { margin: 8px 12px 0; padding: 0 4px; color: var(--muted); font-size: 13px; max-height: 3.2em;
+    overflow: hidden; white-space: pre-wrap; }
+  #next-notes:not(:empty)::before { content: "Next: "; font-weight: 600; }
+  #controls { display: grid; grid-template-columns: 1fr 2.2fr; gap: 10px; padding: 12px; height: 34vh; min-height: 170px; }
+  #controls button { font-size: 22px; font-weight: 700; border-radius: 18px; }
+  #next { background: var(--accent); border-color: var(--accent); font-size: 30px !important; }
+  #next:active { background: var(--accent-2); }
+
+  #toast { position: fixed; left: 12px; right: 12px; bottom: calc(14px + env(safe-area-inset-bottom)); padding: 12px 14px;
+    background: #2b1a1c; border: 1px solid var(--bad); border-radius: 12px; font-size: 14px; }
+  #blocked { margin: auto; padding: 24px; text-align: center; color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <span>PPT Remote</span>
+  <span id="conn"><span id="dot"></span><span id="conn-text">Connecting</span></span>
+</header>
+<main>
+  <section id="list">
+    <h2>Open presentations</h2>
+    <div id="items"></div>
+  </section>
+  <section id="remote" class="hidden">
+    <div id="bar">
+      <div id="slide">– <small>/ –</small></div>
+      <button id="timer" title="Tap to reset">00:00</button>
+    </div>
+    <div id="title"></div>
+    <div id="notes"></div>
+    <div id="next-notes"></div>
+    <div id="controls">
+      <button id="prev">‹ Back</button>
+      <button id="next">Next ›</button>
+    </div>
+  </section>
+  <div id="blocked" class="hidden"></div>
+</main>
+<div id="toast" class="hidden"></div>
+<script>
+"use strict";
+
+const token = new URLSearchParams(location.search).get("t") || "";
+const deviceKey = "mcremote-device-" + token;
+const $ = (id) => document.getElementById(id);
+let ws = null;
+let retryMs = 500;
+let stopped = false;
+let timerStart = null;
+let timerTick = null;
+let toastTimer = null;
+let wakeLock = null;
+
+/*
+Show a connection badge: ok, wait (reconnecting) or bad.
+*/
+function setConn(kind, text) {
+  $("dot").className = kind === "ok" ? "ok" : kind === "wait" ? "wait" : "";
+  $("conn-text").textContent = text;
+}
+
+/*
+Show a short message at the bottom for a few seconds.
+*/
+function toast(text) {
+  const el = $("toast");
+  el.textContent = text;
+  el.classList.remove("hidden");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.add("hidden"), 4000);
+}
+
+/*
+Send a JSON message if the socket is open.
+*/
+function send(message) {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify(message));
+    return true;
+  }
+  toast("Not connected yet");
+  return false;
+}
+
+/*
+Render the list of open presentations with two start buttons each.
+*/
+function renderList(items) {
+  const box = $("items");
+  box.replaceChildren();
+  if (!items.length) {
+    const p = document.createElement("p");
+    p.className = "empty";
+    p.textContent = "No presentation is open in PowerPoint.";
+    box.append(p);
+    return;
+  }
+  for (const it of items) {
+    const card = document.createElement("div");
+    card.className = "pres";
+    const name = document.createElement("div");
+    name.className = "name";
+    name.textContent = it.name;
+    const meta = document.createElement("div");
+    meta.className = "meta";
+    meta.textContent = `${it.slides} slides · selected slide ${it.selected}`;
+    const row = document.createElement("div");
+    row.className = "row";
+    const first = document.createElement("button");
+    first.className = "primary";
+    first.textContent = "From start";
+    first.onclick = () => startShow(it.index, "first", first);
+    const sel = document.createElement("button");
+    sel.textContent = `From slide ${it.selected}`;
+    sel.onclick = () => startShow(it.index, "selected", sel);
+    row.append(first, sel);
+    card.append(name, meta, row);
+    box.append(card);
+  }
+}
+
+/*
+Ask the Mac to start a slide show; keep the screen awake from now on.
+*/
+function startShow(index, mode, button) {
+  if (send({ type: "start", index, mode })) {
+    button.disabled = true;
+    button.textContent = "Starting…";
+    keepAwake();
+  }
+}
+
+/*
+Format seconds as mm:ss or h:mm:ss.
+*/
+function formatTime(total) {
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = Math.floor(total % 60);
+  const mm = String(m).padStart(2, "0");
+  const ss = String(s).padStart(2, "0");
+  return h ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
+/*
+Start (or resume after a reconnect) the presentation timer for a show.
+The start time is kept per session and show so a reload keeps counting.
+*/
+function startTimer(showName) {
+  const key = `mcremote-timer-${token}-${showName}`;
+  timerStart = Number(sessionStorage.getItem(key)) || Date.now();
+  sessionStorage.setItem(key, String(timerStart));
+  clearInterval(timerTick);
+  const draw = () => { $("timer").textContent = formatTime((Date.now() - timerStart) / 1000); };
+  draw();
+  timerTick = setInterval(draw, 500);
+  $("timer").onclick = () => {
+    timerStart = Date.now();
+    sessionStorage.setItem(key, String(timerStart));
+    draw();
+  };
+}
+
+/*
+Stop the timer and forget its start time when the show ends.
+*/
+function stopTimer() {
+  clearInterval(timerTick);
+  timerTick = null;
+  timerStart = null;
+  for (let i = sessionStorage.length - 1; i >= 0; i--) {
+    const k = sessionStorage.key(i);
+    if (k && k.startsWith(`mcremote-timer-${token}-`)) sessionStorage.removeItem(k);
+  }
+}
+
+/*
+Switch between the list and the remote and fill in the show state.
+*/
+function renderState(show) {
+  const inShow = !!show;
+  $("list").classList.toggle("hidden", inShow);
+  $("remote").classList.toggle("hidden", !inShow);
+  if (!inShow) {
+    if (timerTick) stopTimer();
+    return;
+  }
+  if (!timerTick) startTimer(show.name);
+  $("slide").firstChild.textContent = `${show.slide} `;
+  $("slide").querySelector("small").textContent = `/ ${show.total}`;
+  $("title").textContent = show.name;
+  const notes = $("notes");
+  const changed = notes.dataset.slide !== String(show.slide);
+  notes.textContent = show.notes || "No notes for this slide.";
+  notes.classList.toggle("none", !show.notes);
+  if (changed) {
+    notes.scrollTop = 0;
+    notes.dataset.slide = String(show.slide);
+  }
+  $("next-notes").textContent = show.next_notes || "";
+}
+
+/*
+Try to keep the phone screen on. The Wake Lock API only exists on secure
+(HTTPS) pages, so on plain HTTP this shows a hint instead.
+*/
+async function keepAwake() {
+  if (!("wakeLock" in navigator)) {
+    if (!sessionStorage.getItem("mcremote-wake-hint")) {
+      toast("Tip: set Auto-Lock to Never so the screen stays on.");
+      sessionStorage.setItem("mcremote-wake-hint", "1");
+    }
+    return;
+  }
+  try {
+    wakeLock = await navigator.wakeLock.request("screen");
+  } catch (e) {
+    wakeLock = null;
+  }
+}
+
+/*
+Handle one message from the Mac.
+*/
+function onMessage(event) {
+  let msg;
+  try { msg = JSON.parse(event.data); } catch (e) { return; }
+  if (msg.type === "welcome") {
+    localStorage.setItem(deviceKey, msg.device);
+    setConn("ok", "Connected");
+    retryMs = 500;
+  } else if (msg.type === "presentations") {
+    renderList(msg.items);
+  } else if (msg.type === "state") {
+    renderState(msg.show);
+  } else if (msg.type === "error") {
+    toast(msg.message);
+  }
+}
+
+/*
+Open the WebSocket, introduce this phone and reconnect when it drops.
+A 4003 close means another phone is paired: stop and say so.
+*/
+function connect() {
+  if (stopped) return;
+  setConn("wait", "Connecting");
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  ws = new WebSocket(`${proto}://${location.host}/ws?t=${encodeURIComponent(token)}`);
+  ws.onopen = () => ws.send(JSON.stringify({ type: "hello", device: localStorage.getItem(deviceKey) }));
+  ws.onmessage = onMessage;
+  ws.onclose = (event) => {
+    if (event.code === 4003) {
+      stopped = true;
+      setConn("bad", "Rejected");
+      $("list").classList.add("hidden");
+      $("remote").classList.add("hidden");
+      const b = $("blocked");
+      b.textContent = "Another phone is already paired with this session.";
+      b.classList.remove("hidden");
+      return;
+    }
+    setConn("wait", "Reconnecting");
+    setTimeout(connect, retryMs);
+    retryMs = Math.min(retryMs * 2, 3000);
+  };
+}
+
+/*
+Wire up the remote buttons and reconnect immediately when the page
+becomes visible again (after the screen was off or the app switched).
+*/
+function init() {
+  $("next").onclick = () => send({ type: "next" });
+  $("prev").onclick = () => send({ type: "prev" });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "visible") return;
+    if (wakeLock !== null) keepAwake();
+    if (!ws || ws.readyState === WebSocket.CLOSED) {
+      retryMs = 500;
+      connect();
+    }
+  });
+  if (!token) {
+    setConn("bad", "No token");
+    $("list").classList.add("hidden");
+    const b = $("blocked");
+    b.textContent = "Open this page by scanning the QR code shown in the Mac terminal.";
+    b.classList.remove("hidden");
+    return;
+  }
+  connect();
+}
+
+init();
+</script>
+</body>
+</html>

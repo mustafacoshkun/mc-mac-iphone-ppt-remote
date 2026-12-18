@@ -1,0 +1,17 @@
+.DS_Store
+.idea/
+.vscode/
+.venv/
+venv/
+__pycache__/
+*.pyc
+.env
+.env.*
+exports/
+*.ppt
+*.pptx
+*.pps
+*.ppsx
+*.pot
+*.potx
+*.key
