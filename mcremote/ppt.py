@@ -100,7 +100,13 @@ tell application "Microsoft PowerPoint"
     set total to count of slides of p
     set nextNotes to ""
     if k < total then set nextNotes to my notesOf(p, k + 1)
-    return "1" & US & (name of p) & US & k & US & total & US & my notesOf(p, k) & US & nextNotes
+    set scr to "running"
+    try
+        set showState to slide state of slide show view of w
+        if showState is slide show state black screen then set scr to "black"
+        if showState is slide show state white screen then set scr to "white"
+    end try
+    return "1" & US & (name of p) & US & k & US & total & US & my notesOf(p, k) & US & nextNotes & US & scr
 end tell
 ''' + HELPERS
 
@@ -146,6 +152,20 @@ tell application "System Events" to tell process "Microsoft PowerPoint"
     return (x as text) & US & (y as text) & US & (ww as text) & US & (hh as text)
 end tell
 '''
+
+SCRIPT_SCREEN = '''
+tell application "Microsoft PowerPoint"
+    if (count of slide show windows) is 0 then return "noshow"
+    set slide state of slide show view of slide show window 1 to {state}
+end tell
+return "ok"
+'''
+
+SCREEN_STATES = {
+    "running": "slide show state running",
+    "black": "slide show state black screen",
+    "white": "slide show state white screen",
+}
 
 SCRIPT_STEP = '''
 tell application "Microsoft PowerPoint"
@@ -260,8 +280,9 @@ class PowerPoint:
         raw = await self._run(SCRIPT_STATE)
         if raw == "0":
             return None
-        _, name, slide, total, notes, next_notes = raw.split(US)
+        _, name, slide, total, notes, next_notes, screen = raw.split(US)
         return {
+            "screen": screen,
             "name": name,
             "slide": int(slide),
             "total": int(total),
@@ -281,6 +302,16 @@ class PowerPoint:
             key_right=KEY_RIGHT,
         )
         return await self._run(source)
+
+    """
+    Set the show screen to "running", "black" or "white" without a key
+    press. Returns False when no show is running.
+    """
+    async def set_screen(self, mode):
+        state = SCREEN_STATES.get(mode)
+        if state is None:
+            raise PowerPointError("unknown screen mode")
+        return await self._run(SCRIPT_SCREEN.format(state=state)) == "ok"
 
     """
     Press the right (forward=True) or left arrow in the running show.

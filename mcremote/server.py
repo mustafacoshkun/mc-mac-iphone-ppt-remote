@@ -9,7 +9,8 @@ and a new connection from the same phone replaces the old one.
 
 Messages are JSON objects with a "type":
   phone -> Mac: hello {device}, start {index, mode: first|selected},
-                next, prev, pointer {on}, move {dx, dy}
+                next, prev, screen {mode: running|black|white},
+                pointer {on}, move {dx, dy}
   Mac -> phone: welcome {device}, presentations {items}, state {show},
                 error {message}
 """
@@ -229,6 +230,8 @@ class RemoteServer:
             return
         if kind in ("next", "prev"):
             await self.ppt.step(kind == "next")
+        elif kind == "screen":
+            await self.ppt.set_screen(str(message.get("mode")))
         elif kind == "start":
             index = message.get("index")
             if not isinstance(index, int) or not 0 <= index < len(self.items):
