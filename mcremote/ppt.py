@@ -1,10 +1,10 @@
 """
 PowerPoint control through AppleScript executed in-process with NSAppleScript.
 
-Every call runs on the main thread (the asyncio thread): when the server is
-started from iTerm, NSAppleScript on a worker thread never gets a reply and
-times out, while the main thread answers in ~15 ms. Calls are short, so
-running them inline does not stall the server. Scripts are compiled once and
+Every call runs on the macOS main thread, handed over from the asyncio
+thread: when the server is started from iTerm, NSAppleScript on any other
+thread never gets a reply and times out, while the main thread answers in
+~15 ms. Scripts are compiled once and
 cached by source text;
 only integers and escaped strings taken from PowerPoint itself are ever put
 into a script, never raw input from the phone.
@@ -18,8 +18,10 @@ Lessons from the pilots that shape this module:
   slide" fails in a show, so navigation uses arrow key presses.
 """
 
-from AppKit import NSRunningApplication
+from AppKit import NSRunningApplication, NSScreen
 from Foundation import NSAppleScript
+
+from .mainthread import on_main
 
 BUNDLE_ID = "com.microsoft.Powerpoint"
 RS = "\x1e"
@@ -135,6 +137,16 @@ tell application "Microsoft PowerPoint"
 end tell
 ''' + HELPERS
 
+SCRIPT_SHOW_FRAME = '''
+set US to ASCII character 31
+tell application "System Events" to tell process "Microsoft PowerPoint"
+    set w to first window whose name starts with "PowerPoint Slide Show"
+    set {x, y} to position of w
+    set {ww, hh} to size of w
+    return (x as text) & US & (y as text) & US & (ww as text) & US & (hh as text)
+end tell
+'''
+
 SCRIPT_STEP = '''
 tell application "Microsoft PowerPoint"
     if (count of slide show windows) is 0 then return "noshow"
@@ -168,7 +180,7 @@ def _clean(text):
 
 
 """
-Runs AppleScript on the calling (main) thread and caches compiled scripts.
+Runs AppleScript on the main thread and caches compiled scripts.
 """
 class PowerPoint:
 
@@ -196,11 +208,24 @@ class PowerPoint:
         return result.stringValue() or ""
 
     """
-    Run a script inline; kept async so callers do not change if the
-    execution model changes later.
+    Run a script on the main thread and await its text.
     """
     async def _run(self, source):
-        return self._run_sync(source)
+        return await on_main(self._run_sync, source)
+
+    """
+    Frame of the slide show window as (x, y, width, height) in Cocoa global
+    points (origin bottom-left of the main display), or None when there is
+    no show window. Takes ~0.7 s, so it is read once per show.
+    """
+    async def show_frame(self):
+        try:
+            raw = await self._run(SCRIPT_SHOW_FRAME)
+        except PowerPointError:
+            return None
+        x, y, w, h = (float(v.replace(",", ".")) for v in raw.split(US))
+        main_h = await on_main(lambda: NSScreen.screens()[0].frame().size.height)
+        return (x, main_h - (y + h), w, h)
 
     """
     True when PowerPoint is running. Checked before every poll so that

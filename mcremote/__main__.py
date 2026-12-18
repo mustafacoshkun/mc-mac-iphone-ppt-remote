@@ -5,16 +5,21 @@ Command line entry point.
 
 Creates a new session token, prints one QR code per reachable address
 (local network, Tailscale) in the terminal and serves until Ctrl+C.
+The main thread runs the Cocoa run loop (AppleScript and the pointer
+overlay live there); the HTTP/WebSocket server runs on a background thread.
 """
 
 import argparse
 import asyncio
 import sys
+import threading
 
 import qrcode
+from PyObjCTools import AppHelper
 
 from .net import addresses
-from .server import RemoteServer
+from .overlay import Overlay
+from .server import RemoteServer, log
 
 DEFAULT_PORT = 8765
 
@@ -30,23 +35,35 @@ def print_qr(url):
 
 
 """
-Start a session: show the QR codes, then run the server.
+Run the asyncio server on this (background) thread; if it fails, report
+the error and stop the main run loop so the process exits.
+"""
+def serve_in_background(server):
+    try:
+        asyncio.run(server.run())
+    except BaseException as err:
+        log(f"server stopped: {err}")
+        AppHelper.callAfter(AppHelper.stopEventLoop)
+
+
+"""
+Start a session: show the QR codes, start the server thread, then run the
+Cocoa run loop on the main thread until Ctrl+C.
 """
 def cmd_start(port):
-    server = RemoteServer(port)
     found = addresses()
     if not found:
         print("No network found. Join a Wi-Fi network or turn on Tailscale.")
         sys.exit(1)
+    server = RemoteServer(port, Overlay())
     for label, ip in found:
         url = f"http://{ip}:{port}/?t={server.token}"
         print(f"\n{label}: http://{ip}:{port}")
         print_qr(url)
     print("Scan a code with the phone camera. Ctrl+C stops the server.\n")
-    try:
-        asyncio.run(server.run())
-    except KeyboardInterrupt:
-        print("\nStopped.")
+    threading.Thread(target=serve_in_background, args=(server,), daemon=True).start()
+    AppHelper.runConsoleEventLoop(installInterrupt=True)
+    print("\nStopped.")
 
 
 """

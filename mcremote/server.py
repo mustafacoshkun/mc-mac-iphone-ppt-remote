@@ -9,7 +9,7 @@ and a new connection from the same phone replaces the old one.
 
 Messages are JSON objects with a "type":
   phone -> Mac: hello {device}, start {index, mode: first|selected},
-                next, prev
+                next, prev, pointer {on}, move {dx, dy}
   Mac -> phone: welcome {device}, presentations {items}, state {show},
                 error {message}
 """
@@ -28,6 +28,7 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
+from .mainthread import post
 from .ppt import PowerPoint, PowerPointError
 
 """
@@ -40,6 +41,8 @@ def log(text):
 WEB_DIR = pathlib.Path(__file__).resolve().parent / "web"
 POLL_S = 0.2
 LIST_EVERY_S = 2.0
+HIDE_AFTER_S = 2.0
+MAX_MOVE = 2.0
 
 
 """
@@ -49,10 +52,14 @@ PowerPoint state last sent to the phone.
 class RemoteServer:
 
     """
-    Create a session with a fresh random token.
+    Create a session with a fresh random token. The overlay is driven on
+    the main thread through post().
     """
-    def __init__(self, port):
+    def __init__(self, port, overlay):
         self.port = port
+        self.overlay = overlay
+        self.in_show = False
+        self.hide_handle = None
         self.token = secrets.token_urlsafe(16)
         self.device = None
         self.client = None
@@ -121,10 +128,51 @@ class RemoteServer:
     """
     async def push_state(self, force=False):
         state = await self.ppt.state() if self.ppt.is_running() else None
+        await self.track_show(state is not None)
         if force or state != self.last_state:
             self.last_state = state
             await self.send({"type": "state", "show": state})
         return state
+
+    """
+    Follow show start and end: place the overlay on the show window when a
+    show starts, hide it when the show ends.
+    """
+    async def track_show(self, running):
+        if running and not self.in_show:
+            self.in_show = True
+            frame = await self.ppt.show_frame()
+            if frame:
+                log(f"show window at {tuple(round(v) for v in frame)}")
+                post(self.overlay.place, frame)
+        elif not running and self.in_show:
+            self.in_show = False
+            post(self.overlay.hide)
+
+    """
+    Laser pointer: show the dot while the finger is on the pad, hide it
+    HIDE_AFTER_S seconds after the finger is lifted; moves are relative.
+    """
+    def pointer(self, message):
+        kind = message.get("type")
+        if not self.in_show:
+            return
+        if kind == "pointer":
+            if self.hide_handle is not None:
+                self.hide_handle.cancel()
+                self.hide_handle = None
+            if message.get("on"):
+                post(self.overlay.show)
+            else:
+                loop = asyncio.get_running_loop()
+                self.hide_handle = loop.call_later(HIDE_AFTER_S, post, self.overlay.hide)
+        elif kind == "move":
+            dx, dy = message.get("dx"), message.get("dy")
+            if not all(isinstance(v, (int, float)) for v in (dx, dy)):
+                return
+            dx = max(-MAX_MOVE, min(MAX_MOVE, float(dx)))
+            dy = max(-MAX_MOVE, min(MAX_MOVE, float(dy)))
+            post(self.overlay.move, dx, dy)
 
     """
     Background loop: while a phone is connected, poll the show state every
@@ -176,6 +224,9 @@ class RemoteServer:
     """
     async def command(self, message):
         kind = message.get("type")
+        if kind in ("pointer", "move"):
+            self.pointer(message)
+            return
         if kind in ("next", "prev"):
             await self.ppt.step(kind == "next")
         elif kind == "start":
