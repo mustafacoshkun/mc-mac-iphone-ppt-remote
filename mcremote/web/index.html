@@ -83,10 +83,11 @@ QR code and a device key the Mac gives the first phone that connects.
     background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 5px 8px; max-width: 70%; }
   #sens { position: absolute; right: 8px; top: 6px; display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
   #sens button { padding: 4px 12px; border-radius: 10px; font-size: 16px; }
-  #screen-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 10px 12px 0; }
+  #screen-row { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; padding: 10px 12px 0; }
   #screen-row button { padding: 9px; font-size: 15px; font-weight: 600; }
   #black.on { background: #000; border-color: #fff; }
   #white.on { background: #fff; color: #000; border-color: #fff; }
+  #end.armed { background: #d64545; border-color: #d64545; }
   #controls { display: grid; grid-template-columns: 1fr 2.2fr; gap: 10px; padding: 12px; height: 20vh; min-height: 110px; }
   #controls button { font-size: 22px; font-weight: 700; border-radius: 18px; }
   #next { background: #1f9d55; border-color: #1f9d55; font-size: 30px !important; }
@@ -137,6 +138,7 @@ QR code and a device key the Mac gives the first phone that connects.
     <div id="screen-row">
       <button id="black">Black screen</button>
       <button id="white">White screen</button>
+      <button id="end">End show</button>
     </div>
     <div id="controls">
       <button id="prev">‹ Back</button>
@@ -550,6 +552,32 @@ function initGoto() {
 }
 
 /*
+End-show button: the first tap arms it for 3 seconds, a second tap
+within that time ends the show. The phone returns to the list when the
+server reports that no show is running.
+*/
+function initEnd() {
+  const button = $("end");
+  let timer = null;
+  const disarm = () => {
+    clearTimeout(timer);
+    timer = null;
+    button.classList.remove("armed");
+    button.textContent = "End show";
+  };
+  button.onclick = () => {
+    if (timer === null) {
+      button.classList.add("armed");
+      button.textContent = "Tap again";
+      timer = setTimeout(disarm, 3000);
+      return;
+    }
+    disarm();
+    send({ type: "end" });
+  };
+}
+
+/*
 Wire up the remote buttons and reconnect immediately when the page
 becomes visible again (after the screen was off or the app switched).
 */
@@ -558,6 +586,7 @@ function init() {
   $("prev").onclick = () => send({ type: "prev" });
   $("black").onclick = () => send({ type: "screen", mode: screenMode === "black" ? "running" : "black" });
   $("white").onclick = () => send({ type: "screen", mode: screenMode === "white" ? "running" : "white" });
+  initEnd();
   initPad();
   initGoto();
   document.addEventListener("visibilitychange", () => {

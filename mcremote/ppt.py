@@ -204,6 +204,19 @@ tell application "System Events" to key code {key}
 return "ok"
 ''' + HELPERS
 
+SCRIPT_END = '''
+tell application "Microsoft PowerPoint"
+    if (count of slide show windows) is 0 then return "noshow"
+    try
+        exit slide show slide show view of slide show window 1
+        return "ok"
+    end try
+end tell
+my raiseShow()
+tell application "System Events" to key code 53
+return "ok"
+''' + HELPERS
+
 
 """
 Raised when an AppleScript call fails.
@@ -358,3 +371,10 @@ class PowerPoint:
     async def step(self, forward):
         source = SCRIPT_STEP.format(key=KEY_RIGHT if forward else KEY_LEFT)
         return await self._run(source) == "ok"
+
+    """
+    End the running show: ask PowerPoint to exit it, and press Esc on the
+    show window if that fails. Returns False when no show is running.
+    """
+    async def end_show(self):
+        return await self._run(SCRIPT_END) == "ok"
