@@ -92,6 +92,15 @@ QR code and a device key the Mac gives the first phone that connects.
   #prev { background: #c23b3b; border-color: #c23b3b; }
   #prev:active { background: #9e2d2d; }
 
+  #slide { cursor: pointer; }
+  #slide::after { content: " ▾"; font-size: 14px; color: var(--muted); }
+  #goto { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: flex; align-items: flex-start; justify-content: center; padding-top: 18vh; }
+  #goto-box { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 16px; width: 80%; max-width: 320px; }
+  #goto-box label { display: block; color: var(--muted); font-size: 14px; margin-bottom: 8px; }
+  #goto-input { width: 100%; font: inherit; font-size: 32px; text-align: center; padding: 8px; border-radius: 12px;
+    border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+  #goto-box .row { display: flex; gap: 10px; margin-top: 12px; }
+  #goto-box .row button { flex: 1; }
   #toast { position: fixed; left: 12px; right: 12px; bottom: calc(14px + env(safe-area-inset-bottom)); padding: 12px 14px;
     background: #2b1a1c; border: 1px solid var(--bad); border-radius: 12px; font-size: 14px; }
   #blocked { margin: auto; padding: 24px; text-align: center; color: var(--muted); }
@@ -133,6 +142,13 @@ QR code and a device key the Mac gives the first phone that connects.
   </section>
   <div id="blocked" class="hidden"></div>
 </main>
+<div id="goto" class="hidden">
+  <div id="goto-box">
+    <label for="goto-input" id="goto-label">Go to slide</label>
+    <input id="goto-input" type="number" inputmode="numeric" pattern="[0-9]*" min="1">
+    <div class="row"><button id="goto-cancel">Cancel</button><button id="goto-ok" class="primary">Go</button></div>
+  </div>
+</div>
 <div id="toast" class="hidden"></div>
 <script>
 "use strict";
@@ -148,6 +164,7 @@ let timerTick = null;
 let toastTimer = null;
 let wakeLock = null;
 let screenMode = "running";
+let totalSlides = 0;
 const SENS_STEPS = [0.5, 0.75, 1, 1.5, 2, 3, 4];
 let sens = Number(localStorage.getItem("mcremote-sens")) || 1.5;
 let touchId = null;
@@ -299,6 +316,7 @@ function renderState(show) {
   $("white").textContent = screenMode === "white" ? "Show slide" : "White screen";
   $("slide").firstChild.textContent = `${show.slide} `;
   $("slide").querySelector("small").textContent = `/ ${show.total}`;
+  totalSlides = show.total;
   $("title").textContent = show.name;
   const notes = $("notes");
   const changed = notes.dataset.slide !== String(show.slide);
@@ -475,6 +493,35 @@ function initPad() {
 }
 
 /*
+Jump to a slide: tapping the slide number opens a number pad; the Mac
+walks there with arrow presses and lands on the start of the slide.
+*/
+function initGoto() {
+  const box = $("goto");
+  const input = $("goto-input");
+  const close = () => { box.classList.add("hidden"); input.blur(); };
+  const go = () => {
+    const k = parseInt(input.value, 10);
+    if (!(k >= 1 && k <= totalSlides)) {
+      toast(`Enter a number from 1 to ${totalSlides}`);
+      return;
+    }
+    send({ type: "goto", slide: k });
+    close();
+  };
+  $("slide").onclick = () => {
+    $("goto-label").textContent = `Go to slide (1–${totalSlides})`;
+    input.value = "";
+    box.classList.remove("hidden");
+    input.focus();
+  };
+  $("goto-ok").onclick = go;
+  $("goto-cancel").onclick = close;
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
+  box.addEventListener("click", (e) => { if (e.target === box) close(); });
+}
+
+/*
 Wire up the remote buttons and reconnect immediately when the page
 becomes visible again (after the screen was off or the app switched).
 */
@@ -484,6 +531,7 @@ function init() {
   $("black").onclick = () => send({ type: "screen", mode: screenMode === "black" ? "running" : "black" });
   $("white").onclick = () => send({ type: "screen", mode: screenMode === "white" ? "running" : "white" });
   initPad();
+  initGoto();
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState !== "visible") return;
     if (wakeLock !== null) keepAwake();

@@ -9,7 +9,7 @@ and a new connection from the same phone replaces the old one.
 
 Messages are JSON objects with a "type":
   phone -> Mac: hello {device}, start {index, mode: first|selected},
-                next, prev, screen {mode: running|black|white},
+                next, prev, goto {slide}, screen {mode: running|black|white},
                 pointer {on}, move {dx, dy}
   Mac -> phone: welcome {device}, presentations {items}, state {show},
                 error {message}
@@ -230,6 +230,13 @@ class RemoteServer:
             return
         if kind in ("next", "prev"):
             await self.ppt.step(kind == "next")
+        elif kind == "goto":
+            k = message.get("slide")
+            if not isinstance(k, int) or k < 1:
+                raise PowerPointError("bad slide number")
+            if isinstance(self.last_state, dict):
+                k = min(k, self.last_state["total"])
+            await self.ppt.goto(k)
         elif kind == "screen":
             await self.ppt.set_screen(str(message.get("mode")))
         elif kind == "start":

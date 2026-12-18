@@ -153,6 +153,34 @@ tell application "System Events" to tell process "Microsoft PowerPoint"
 end tell
 '''
 
+SCRIPT_GOTO = '''
+tell application "Microsoft PowerPoint"
+    if (count of slide show windows) is 0 then return "noshow"
+    set k to {target}
+    set s1 to slide index of slide of slide show view of slide show window 1
+end tell
+if s1 is k then return s1
+my raiseShow()
+set presses to 0
+if s1 > k then
+    set floor to k - 1
+    if floor < 1 then set floor to 1
+    repeat while s1 > floor and presses < {max_steps}
+        tell application "System Events" to key code {key_left}
+        set presses to presses + 1
+        delay 0.05
+        tell application "Microsoft PowerPoint" to set s1 to slide index of slide of slide show view of slide show window 1
+    end repeat
+end if
+repeat while s1 < k and presses < {max_steps}
+    tell application "System Events" to key code {key_right}
+    set presses to presses + 1
+    delay 0.05
+    tell application "Microsoft PowerPoint" to set s1 to slide index of slide of slide show view of slide show window 1
+end repeat
+return s1
+''' + HELPERS
+
 SCRIPT_SCREEN = '''
 tell application "Microsoft PowerPoint"
     if (count of slide show windows) is 0 then return "noshow"
@@ -301,6 +329,16 @@ class PowerPoint:
             max_steps=MAX_STEPS,
             key_right=KEY_RIGHT,
         )
+        return await self._run(source)
+
+    """
+    Go to slide k in the running show with arrow key presses, landing on
+    the start of the slide: forward with right arrows; backward with left
+    arrows to the slide before k, then one right arrow. ("go to slide"
+    does not work in a show.)
+    """
+    async def goto(self, k):
+        source = SCRIPT_GOTO.format(target=int(k), max_steps=MAX_STEPS, key_left=KEY_LEFT, key_right=KEY_RIGHT)
         return await self._run(source)
 
     """
