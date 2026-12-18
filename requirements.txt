@@ -1,0 +1,4 @@
+pyobjc-core==13.1
+pyobjc-framework-Cocoa==13.1
+qrcode==8.3.1
+websockets==17.4
