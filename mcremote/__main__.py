@@ -4,6 +4,7 @@ Command line entry point.
   mcremote start [--port N]   start a session in this terminal
   mcremote stop               stop a running session from any terminal
   mcremote status             tell whether a session is running
+  mcremote help               show this help (also with no command)
 
 "start" creates a new session token, prints one QR code per reachable
 address (local network, Tailscale) in the terminal and serves until Ctrl+C
@@ -133,14 +134,21 @@ def cmd_status():
 Parse arguments and dispatch.
 """
 def main():
-    parser = argparse.ArgumentParser(prog="mcremote")
-    sub = parser.add_subparsers(dest="command", required=True)
+    parser = argparse.ArgumentParser(
+        prog="mcremote",
+        description="Control a PowerPoint slide show on this Mac from an iPhone browser.",
+        epilog="Example: mcremote start   (then scan the QR code with the phone camera)",
+    )
+    sub = parser.add_subparsers(dest="command", metavar="command")
     start = sub.add_parser("start", help="start a session and show the QR code")
     start.add_argument("--port", type=int, default=DEFAULT_PORT)
     sub.add_parser("stop", help="stop the running session")
     sub.add_parser("status", help="tell whether a session is running")
+    sub.add_parser("help", help="show this help")
     args = parser.parse_args()
-    if args.command == "start":
+    if args.command in (None, "help"):
+        parser.print_help()
+    elif args.command == "start":
         cmd_start(args.port)
     elif args.command == "stop":
         cmd_stop()
