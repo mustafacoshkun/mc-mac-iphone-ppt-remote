@@ -15,6 +15,7 @@ from AppKit import (
     NSBackingStoreBuffered,
     NSBezierPath,
     NSColor,
+    NSScreen,
     NSScreenSaverWindowLevel,
     NSView,
     NSWindow,
@@ -28,6 +29,18 @@ from Foundation import NSMakeRect
 
 DOT = 18.0
 GLOW = 34.0
+
+
+"""
+List the connected displays as (name, (x, y, width, height)) in Cocoa
+global points. Must be called on the main thread.
+"""
+def list_screens():
+    out = []
+    for screen in NSScreen.screens():
+        f = screen.frame()
+        out.append((str(screen.localizedName()), (f.origin.x, f.origin.y, f.size.width, f.size.height)))
+    return out
 
 
 """

@@ -79,6 +79,8 @@ QR code and a device key the Mac gives the first phone that connects.
   #pad.off { display: none; }
   #pad.active { border-color: #ff4040; box-shadow: inset 0 0 0 1px #ff4040; }
   #pad-label { position: absolute; left: 14px; top: 10px; color: var(--muted); font-size: 13px; pointer-events: none; }
+  #display-pick { position: absolute; left: 10px; bottom: 8px; font: inherit; font-size: 13px; color: var(--text);
+    background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 5px 8px; max-width: 70%; }
   #sens { position: absolute; right: 8px; top: 6px; display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
   #sens button { padding: 4px 12px; border-radius: 10px; font-size: 16px; }
   #screen-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 10px 12px 0; }
@@ -129,6 +131,7 @@ QR code and a device key the Mac gives the first phone that connects.
     </div>
     <div id="pad" class="off">
       <span id="pad-label">Laser · slide your finger</span>
+      <select id="display-pick"><option value="">Screen: automatic</option></select>
       <span id="sens"><button id="sens-down">−</button><span id="sens-value">1.5×</span><button id="sens-up">+</button></span>
     </div>
     <div id="screen-row">
@@ -378,6 +381,8 @@ function onMessage(event) {
     renderList(msg.items);
   } else if (msg.type === "state") {
     renderState(msg.show);
+  } else if (msg.type === "displays") {
+    renderDisplays(msg.items, msg.selected);
   } else if (msg.type === "error") {
     toast(msg.message);
   }
@@ -437,7 +442,7 @@ reappears where it was left.
 function initPad() {
   const pad = $("pad");
   pad.addEventListener("touchstart", (e) => {
-    if (e.target.closest("#sens")) return;
+    if (e.target.closest("#sens") || e.target.closest("#display-pick")) return;
     e.preventDefault();
     const t = e.changedTouches[0];
     touchId = t.identifier;
@@ -481,15 +486,38 @@ function initPad() {
     const on = pad.classList.toggle("off") === false;
     $("laser-toggle").classList.toggle("on", on);
     $("laser-toggle").textContent = on ? "Turn laser off" : "Turn laser on";
+    if (on) send({ type: "displays" });
     if (!on && touchId !== null) {
       touchId = null;
       pad.classList.remove("active");
       if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "pointer", on: false }));
     }
   };
+  $("display-pick").addEventListener("touchstart", (e) => e.stopPropagation());
+  $("display-pick").onchange = () => send({ type: "laser_display", name: $("display-pick").value || null });
   $("sens-down").onclick = () => stepSens(-1);
   $("sens-up").onclick = () => stepSens(1);
   showSens();
+}
+
+/*
+Fill the laser screen menu: automatic (the slide show window) or one of
+the connected displays.
+*/
+function renderDisplays(items, selected) {
+  const pick = $("display-pick");
+  pick.replaceChildren();
+  const auto = document.createElement("option");
+  auto.value = "";
+  auto.textContent = "Screen: automatic";
+  pick.append(auto);
+  for (const d of items) {
+    const o = document.createElement("option");
+    o.value = d.name;
+    o.textContent = `Screen: ${d.name} (${d.width}×${d.height})`;
+    pick.append(o);
+  }
+  pick.value = selected || "";
 }
 
 /*

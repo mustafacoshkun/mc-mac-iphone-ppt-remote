@@ -10,9 +10,10 @@ and a new connection from the same phone replaces the old one.
 Messages are JSON objects with a "type":
   phone -> Mac: hello {device}, start {index, mode: first|selected},
                 next, prev, goto {slide}, screen {mode: running|black|white},
-                pointer {on}, move {dx, dy}
+                pointer {on}, move {dx, dy}, displays,
+                laser_display {name | null for automatic}
   Mac -> phone: welcome {device}, presentations {items}, state {show},
-                error {message}
+                displays {items, selected}, error {message}
 """
 
 import asyncio
@@ -29,7 +30,8 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
-from .mainthread import post
+from .mainthread import on_main, post
+from .overlay import list_screens
 from .ppt import PowerPoint, PowerPointError
 
 """
@@ -61,6 +63,7 @@ class RemoteServer:
         self.overlay = overlay
         self.in_show = False
         self.hide_handle = None
+        self.laser_display = None
         self.token = secrets.token_urlsafe(16)
         self.device = None
         self.client = None
@@ -142,13 +145,33 @@ class RemoteServer:
     async def track_show(self, running):
         if running and not self.in_show:
             self.in_show = True
-            frame = await self.ppt.show_frame()
-            if frame:
-                log(f"show window at {tuple(round(v) for v in frame)}")
-                post(self.overlay.place, frame)
+            await self.place_overlay()
         elif not running and self.in_show:
             self.in_show = False
             post(self.overlay.hide)
+
+    """
+    Put the overlay on the chosen display, or automatically on the slide
+    show window when no display is chosen (or the chosen one is gone).
+    """
+    async def place_overlay(self):
+        frame = None
+        if self.laser_display:
+            screens = dict(await on_main(list_screens))
+            frame = screens.get(self.laser_display)
+        if frame is None:
+            frame = await self.ppt.show_frame()
+        if frame:
+            log(f"laser on {self.laser_display or 'show window'} at {tuple(round(v) for v in frame)}")
+            post(self.overlay.place, frame)
+
+    """
+    Send the list of displays and the current laser display choice.
+    """
+    async def push_displays(self):
+        screens = await on_main(list_screens)
+        items = [{"name": n, "width": round(f[2]), "height": round(f[3])} for n, f in screens]
+        await self.send({"type": "displays", "items": items, "selected": self.laser_display})
 
     """
     Laser pointer: show the dot while the finger is on the pad, hide it
@@ -246,6 +269,16 @@ class RemoteServer:
             await self.ppt.start(self.items[index]["full_name"], message.get("mode") == "selected")
         elif kind == "list":
             await self.push_list(force=True)
+            return
+        elif kind == "displays":
+            await self.push_displays()
+            return
+        elif kind == "laser_display":
+            name = message.get("name")
+            self.laser_display = name if isinstance(name, str) and name else None
+            if self.in_show:
+                await self.place_overlay()
+            await self.push_displays()
             return
         await self.push_state(force=True)
 
